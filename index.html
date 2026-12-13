@@ -1,7 +1,7 @@
 <!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>SnipNest — Trim videos from X</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f8f8f2;color:#172c24;font:16px Arial,sans-serif}header,footer,.row,form{display:flex;align-items:center;justify-content:space-between;gap:10px}header,footer{max-width:1120px;margin:auto;padding:26px 5%}strong{font-size:24px;letter-spacing:-1.2px}strong i{background:#193a2d;color:#d5fa70;border-radius:12px;padding:6px 10px;margin-right:7px}button,a,input{font:inherit;border:none;border-radius:12px;padding:16px;min-width:0}button,a{cursor:pointer;background:#183d30;color:white;font-weight:bold;text-decoration:none}button:hover,a:hover{filter:brightness(1.16)}button:disabled{opacity:.5}header button{background:#ffdc66;color:#282717;font-size:14px;padding:12px}main{max-width:820px;margin:6vh auto;text-align:center;padding:0 18px}h1{font-size:clamp(46px,7vw,84px);letter-spacing:-.07em;margin:20px auto;line-height:1}em{font-family:Georgia;color:#357253;font-weight:400}p,footer{color:#596961;line-height:1.55}section{background:white;padding:22px;border:1px solid #dee4da;border-radius:26px;box-shadow:0 16px 36px #194c3010;margin-top:32px}form{border:1px solid #c8d2c9;border-radius:17px;padding:7px}input{flex:1;width:100%;accent-color:#347b50}#art{margin:22px 0;background:#173a2d;border-radius:16px;overflow:hidden}svg{display:block;width:100%}.plain{background:#eff3ed;color:#234533;font-size:14px}video{width:100%;max-height:340px;background:black;border-radius:12px;margin:16px auto}small,footer{font-size:13px}label{flex:1}label input{background:#eff3ed;padding:10px;margin:6px 0}#msg{margin:12px 0 0;font-size:14px}footer{border-top:1px solid #dce0d6;flex-wrap:wrap}dialog{border:0;border-radius:20px;max-width:320px}#save{display:block;background:#cdf76f;color:#143625;margin-top:10px}[hidden]{display:none!important}@media(max-width:580px){form{flex-direction:column}form button{width:100%}section{padding:12px}header button{font-size:12px}strong{font-size:20px}.row{flex-wrap:wrap}main{margin:3vh auto}}
-</style>
+#links button[aria-pressed=true]{color:white;background:#183d30}</style>
 <header><strong><i>✂</i>SnipNest</strong><button id=tip>☕ Buy me a coffee</button></header>
 <main><h1>Keep the <em>good part.</em></h1><p>Paste a public X video link, then download the full video or trim a clip.</p>
 <section><form id=source><input id=url aria-label="X post link" placeholder="https://x.com/…/status/…" required><button>Get video →</button></form><div id="links" style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:12px"></div>
@@ -21,10 +21,11 @@ tip.onclick=()=>creator?location.assign('https://buymeacoffee.com/'+creator):tha
 const say=t=>msg.textContent=t
 let running=false
 function load(blob){
+ resetDownload();v.removeAttribute("crossorigin")
  URL.revokeObjectURL(v.src);v.src=URL.createObjectURL(blob);full.href=v.src;full.download=blob.name||"snipnest.mp4";save.hidden=true;edit.hidden=true
 }
 v.onloadedmetadata=()=>{if(!Number.isFinite(v.duration))return say('Try a video with a known duration.');a.value=0;b.value=v.duration.toFixed(2);art.hidden=true;edit.hidden=false;say('')}
-v.onerror=()=>say('Cannot play this video. Try an MP4 file.')
+v.onerror=()=>say('Preview unavailable. Try another quality or download below.')
 choose.onclick=()=>file.click()
 file.onchange=()=>{document.getElementById('links').replaceChildren();if(file.files[0])load(file.files[0])}
 function validMP4(src){
@@ -42,46 +43,88 @@ async function resolveVideos(id){
  }
  return []
 }
-async function downloadVideo(id){
- const urls=await resolveVideos(id)
- const links=document.getElementById('links')
- for(const [i,src] of urls.entries()){
-  const link=document.createElement('a')
-  link.href=src;link.target='_blank';link.rel='noopener noreferrer';link.className='plain'
-  const size=src.match(/\/(\d+)x(\d+)\//)
-  link.textContent='Open MP4 ↗ '+(size?Math.min(+size[1],+size[2])+'p':i+1)
-  links.append(link)
- }
- if(urls.length){
-  const note=document.createElement('small')
-  note.style.width='100%'
-  note.textContent='To save directly, open an MP4 and select Download in the player menu.'
-  links.append(note)
- }
- for(const src of [...urls.slice(0,2),'/video/'+id]){
+const choices=document.getElementById('links')
+let transfer
+function resetDownload(){
+ transfer?.abort()
+ transfer=null
+ if(full.href.startsWith('blob:'))URL.revokeObjectURL(full.href)
+ full.removeAttribute('href')
+ full.onclick=null
+ full.textContent='Download full video ↓'
+}
+function selectVideo(src,label,button){
+ resetDownload()
+ for(const item of choices.children)item.setAttribute('aria-pressed',String(item===button))
+ v.pause()
+ save.hidden=true
+ edit.hidden=false
+ art.hidden=true
+ v.crossOrigin='anonymous'
+ v.src=src
+ say('Loading preview…')
+ full.href='#'
+ full.download='snipnest-'+label+'.mp4'
+ const title='Download '+label+' ↓'
+ full.textContent=title
+ full.onclick=async e=>{
+  e.preventDefault()
+  if(transfer)return
+  const controller=transfer=new AbortController()
+  const timer=setTimeout(()=>controller.abort(),180000)
   try{
-   say(src===urls[0]?'Preparing full video…':'Trying another source…')
-   const r=await fetch(src,{credentials:'omit',redirect:'error',signal:AbortSignal.timeout(180000)})
-   if(!r.ok||!r.headers.get('content-type')?.startsWith('video/mp4'))continue
+   full.textContent='Preparing download…'
+   const r=await fetch(src,{signal:controller.signal,credentials:'omit',redirect:'error'})
+   if(!r.ok||!r.headers.get('content-type')?.startsWith('video/mp4'))throw Error()
    const reader=r.body.getReader(),parts=[]
    let bytes=0
    while(true){
     const {done,value}=await reader.read()
     if(done)break
+    if(transfer!==controller)return
     parts.push(value);bytes+=value.length
-    say('Preparing video · '+(bytes/1048576).toFixed(1)+' MB loaded')
+    full.textContent='Downloading · '+(bytes/1048576).toFixed(1)+' MB'
    }
-   if(bytes)return new Blob(parts,{type:'video/mp4'})
-  }catch{}
+   if(transfer!==controller)return
+   if(!bytes)throw Error()
+   full.href=URL.createObjectURL(new Blob(parts,{type:'video/mp4'}))
+   full.onclick=null
+   full.click()
+  }catch{
+   if(transfer===controller)say('Download failed. Try again or select a lower quality.')
+  }finally{
+   clearTimeout(timer)
+   if(transfer===controller){transfer=null;full.textContent=title}
+  }
  }
- throw Error()
+}
+async function downloadVideo(id){
+ const urls=await resolveVideos(id)
+ if(!urls.length){
+  const backup=await fetch('/video/'+id,{signal:AbortSignal.timeout(90000)})
+  if(!backup.ok)throw Error()
+  load(await backup.blob())
+  return
+ }
+ for(const [i,src] of urls.entries()){
+  const button=document.createElement('button')
+  const size=src.match(/\/(\d+)x(\d+)\//)
+  const label=size?Math.min(+size[1],+size[2])+'p':'MP4 '+(i+1)
+  button.type='button'
+  button.className='plain'
+  button.textContent=label
+  button.onclick=()=>selectVideo(src,label,button)
+  choices.append(button)
+  if(!i)selectVideo(src,label,button)
+  else button.setAttribute('aria-pressed','false')
+ }
 }
 source.onsubmit=async e=>{
  e.preventDefault()
  const m=url.value.trim().match(/^https?:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com\/(?:\w+|i\/web)\/status\/(\d{5,22})(?:[/?#]|$)/i)
  if(!m)return say('Paste a full X or Twitter post link.')
- document.getElementById('links').replaceChildren();say('Finding video…');lock(true)
- edit.hidden=true;art.hidden=false;v.pause();try{load(await downloadVideo(m[1]))}catch{say(document.getElementById('links').childElementCount?'Use the MP4 links above to save directly.':'Could not load this post. Try another public link or choose a local file.')}finally{lock(false)}
+ resetDownload();choices.replaceChildren();say('Finding video…');lock(true)
+ edit.hidden=true;art.hidden=false;v.pause();try{await downloadVideo(m[1])}catch{say('Could not load this post. Try another link or local video.')}finally{lock(false)}
 }
 function lock(on){document.querySelectorAll('section button,section input').forEach(el=>el.disabled=on)}
 a.onchange=b.onchange=e=>{v.currentTime=+e.target.value;save.hidden=true}
