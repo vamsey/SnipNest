@@ -1,7 +1,7 @@
 const page=HTML_CONTENT;
 export default {async fetch(req){
  const p=new URL(req.url).pathname;
- if(p==='/')return new Response(page,{headers:{'content-type':'text/html;charset=utf-8'}});
+ if(p==='/')return new Response(page,{headers:{'content-type':'text/html;charset=utf-8','referrer-policy':'no-referrer'}});
  const m=p.match(/^\/video\/(\d{5,22})$/);
  if(!m)return new Response('Not found',{status:404});
  try{
