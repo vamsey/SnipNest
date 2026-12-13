@@ -4,6 +4,6 @@ Paste a public X post link to download its first available MP4 or trim a clip. L
 
 Run `node build.mjs` to generate the Worker entry point at dist/server/index.js. No API keys required.
 
-[Open SnipNest](https://is.gd/snipnest)
+[Open SnipNest](https://tinyurl.com/snipnest)
 
 The coffee button shows a setup message until a creator username is configured in index.html.
